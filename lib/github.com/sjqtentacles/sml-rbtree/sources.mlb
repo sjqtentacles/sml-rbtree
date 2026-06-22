@@ -1,0 +1,6 @@
+(* Source files for the sml-rbtree library, in dependency order. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+rbtree.sig
+rbtree.sml
