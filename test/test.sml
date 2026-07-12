@@ -125,6 +125,128 @@ struct
       val () = checkInt "set size 100" (100, S.size sbig)
       val () = checkIntList "set sorted 1..100" (sorted100, S.toList sbig)
       val () = checkBool "set all members" (true, List.all (fn k => S.member ic sbig k) sorted100)
+
+      val () = section "properties (sml-check)"
+
+      val smallInt = Check.choose (~500, 500)
+      val genPair = Check.tuple2 (smallInt, smallInt)
+      val genList = Check.listOf genPair
+
+      fun showPair (k, v) = "(" ^ Int.toString k ^ "," ^ Int.toString v ^ ")"
+      fun showPairList xs = "[" ^ String.concatWith "," (List.map showPair xs) ^ "]"
+      fun showIntList xs = "[" ^ String.concatWith "," (List.map Int.toString xs) ^ "]"
+
+      fun dedupKeys ks =
+        List.foldr
+          (fn (k, acc) => if List.exists (fn k' => k' = k) acc then acc else k :: acc)
+          [] ks
+
+      (* insert-then-find returns the inserted value. *)
+      val () =
+        Harness.check "prop: insert-then-find returns the inserted value"
+          (case Check.quickCheck
+                  (Check.forAll
+                     (Check.tuple3 (genList, smallInt, smallInt))
+                     (fn (xs, k, v) => showPairList xs ^ " k=" ^ Int.toString k
+                                        ^ " v=" ^ Int.toString v)
+                     (fn (xs, k, v) =>
+                        let val t = M.fromList ic xs
+                            val t' = M.insert ic t k v
+                        in M.find ic t' k = SOME v end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* remove-then-find returns NONE, whether or not the key was present. *)
+      val () =
+        Harness.check "prop: remove-then-find returns NONE"
+          (case Check.quickCheck
+                  (Check.forAll
+                     (Check.tuple2 (genList, smallInt))
+                     (fn (xs, k) => showPairList xs ^ " k=" ^ Int.toString k)
+                     (fn (xs, k) =>
+                        let val t = M.fromList ic xs
+                            val t' = M.remove ic t k
+                        in M.find ic t' k = NONE end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* keys built from any insert list come back in strictly ascending
+         order (the red-black in-order-traversal invariant). *)
+      val () =
+        Harness.check "prop: keys are strictly ascending"
+          (case Check.quickCheck
+                  (Check.forAll genList showPairList
+                     (fn xs => isSorted ic (M.keys (M.fromList ic xs)))) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* inserting a set of distinct keys yields a map of exactly that size. *)
+      val () =
+        Harness.check "prop: size after inserting N distinct keys = N"
+          (case Check.quickCheck
+                  (Check.forAll (Check.listOf smallInt) showIntList
+                     (fn ks =>
+                        let val distinct = dedupKeys ks
+                            val t = M.fromList ic (List.map (fn k => (k, k)) distinct)
+                        in M.size t = List.length distinct end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* re-inserting the same key with a different value overwrites in
+         place: the size doesn't grow and the new value wins. *)
+      val () =
+        Harness.check "prop: insert on an existing key overwrites, not duplicates"
+          (case Check.quickCheck
+                  (Check.forAll
+                     (Check.tuple2 (genList, Check.tuple3 (smallInt, smallInt, smallInt)))
+                     (fn (xs, (k, v1, v2)) =>
+                        showPairList xs ^ " k=" ^ Int.toString k
+                        ^ " v1=" ^ Int.toString v1 ^ " v2=" ^ Int.toString v2)
+                     (fn (xs, (k, v1, v2)) =>
+                        let val t = M.fromList ic xs
+                            val t1 = M.insert ic t k v1
+                            val t2 = M.insert ic t1 k v2
+                        in M.find ic t2 k = SOME v2
+                           andalso M.size t2 = M.size t1
+                        end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* remove then reinsert round-trips to the new value. *)
+      val () =
+        Harness.check "prop: remove-then-reinsert round-trips"
+          (case Check.quickCheck
+                  (Check.forAll
+                     (Check.tuple3 (genList, smallInt, smallInt))
+                     (fn (xs, k, v) => showPairList xs ^ " k=" ^ Int.toString k
+                                        ^ " v=" ^ Int.toString v)
+                     (fn (xs, k, v) =>
+                        let val t = M.fromList ic xs
+                            val t1 = M.remove ic t k
+                            val t2 = M.insert ic t1 k v
+                        in M.find ic t2 k = SOME v end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* Set.toList is always sorted and duplicate-free, and matches the
+         de-duplicated input list. *)
+      val () =
+        Harness.check "prop: Set.fromList toList is sorted, deduped, and complete"
+          (case Check.quickCheck
+                  (Check.forAll (Check.listOf smallInt) showIntList
+                     (fn ks =>
+                        let val s = S.fromList ic ks
+                            val distinctSorted =
+                              let
+                                fun ins x [] = [x]
+                                  | ins x (y :: ys) =
+                                      if x = y then y :: ys
+                                      else if ic (x, y) = LESS then x :: y :: ys
+                                      else y :: ins x ys
+                              in List.foldl (fn (k, acc) => ins k acc) [] ks end
+                        in S.toList s = distinctSorted end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
     in
       Harness.run ()
     end
